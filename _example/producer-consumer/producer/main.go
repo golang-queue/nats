@@ -31,13 +31,18 @@ func main() {
 		nats.WithAddr("127.0.0.1:4222"),
 		nats.WithSubj("example"),
 		nats.WithQueue("foobar"),
+		// don't subscribe, otherwise NATS would send some of the jobs back here
+		nats.WithProducerOnly(),
 	)
 
-	// define the queue
-	q := queue.NewPool(
-		0,
+	// Define the queue without starting it, so that it only sends jobs. Don't use
+	// queue.NewPool(0): it starts one worker per CPU, which would take the jobs.
+	q, err := queue.NewQueue(
 		queue.WithWorker(w),
 	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// assign tasks in queue
 	for i := range taskN {

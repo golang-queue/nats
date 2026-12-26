@@ -365,3 +365,77 @@ func TestReQueueTaskInWorkerBeforeShutdown(t *testing.T) {
 	// see "re-queue the current task" message
 	require.NoError(t, w.Shutdown())
 }
+
+// receiveJobs waits for n jobs and returns their payloads.
+func receiveJobs(t *testing.T, got <-chan string, n int) []string {
+	t.Helper()
+	jobs := make([]string, 0, n)
+	for range n {
+		select {
+		case s := <-got:
+			jobs = append(jobs, s)
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "missing jobs", "received %d of %d", len(jobs), n)
+		}
+	}
+	return jobs
+}
+
+func TestJobsAreProcessed(t *testing.T) {
+	ctx := t.Context()
+	natsC, endpoint := setupNatsContainer(ctx, t)
+	defer testcontainers.CleanupContainer(t, natsC)
+
+	got := make(chan string, 10)
+	runFunc := WithRunFunc(func(_ context.Context, m core.TaskMessage) error {
+		got <- string(m.Payload())
+		return nil
+	})
+
+	t.Run("queued before start", func(t *testing.T) {
+		q, err := queue.NewQueue(
+			queue.WithWorker(
+				NewWorker(WithAddr(endpoint), WithSubj("before"), WithQueue("before"), runFunc),
+			),
+			queue.WithWorkerCount(1),
+		)
+		require.NoError(t, err)
+		defer q.Release()
+
+		require.NoError(t, q.Queue(mockMessage{Message: "a"}))
+		require.NoError(t, q.Queue(mockMessage{Message: "b"}))
+		q.Start()
+		assert.ElementsMatch(t, []string{"a", "b"}, receiveJobs(t, got, 2))
+	})
+
+	t.Run("separate producer", func(t *testing.T) {
+		consumer := queue.NewPool(
+			1,
+			queue.WithWorker(
+				NewWorker(WithAddr(endpoint), WithSubj("split"), WithQueue("split"), runFunc),
+			),
+		)
+		defer consumer.Release()
+
+		w := NewWorker(
+			WithAddr(endpoint),
+			WithSubj("split"),
+			WithQueue("split"),
+			WithProducerOnly(),
+		)
+		producer, err := queue.NewQueue(queue.WithWorker(w))
+		require.NoError(t, err)
+		defer producer.Release()
+
+		// NATS picks a random subscriber for each job, so queue several.
+		var want []string
+		for i := range 10 {
+			want = append(want, fmt.Sprintf("job %d", i))
+			require.NoError(t, producer.Queue(mockMessage{Message: want[i]}))
+		}
+		assert.ElementsMatch(t, want, receiveJobs(t, got, len(want)))
+
+		_, err = w.Request()
+		assert.Equal(t, queue.ErrNoTaskInQueue, err)
+	})
+}

@@ -43,6 +43,10 @@ func NewWorker(opts ...Option) *Worker {
 		w.opts.logger.Fatal("can't connect to nats:", err)
 	}
 
+	if w.opts.producerOnly {
+		return w
+	}
+
 	if err := w.startConsumer(); err != nil {
 		w.opts.logger.Fatal("can't start consumer:", err)
 	}
@@ -126,6 +130,10 @@ func (w *Worker) Queue(job core.TaskMessage) error {
 
 // Request a new task
 func (w *Worker) Request() (core.TaskMessage, error) {
+	if w.opts.producerOnly {
+		return nil, queue.ErrNoTaskInQueue
+	}
+
 	_ = w.startConsumer()
 	clock := 0
 loop:
@@ -137,9 +145,6 @@ loop:
 			}
 			var data job.Message
 			_ = json.Unmarshal(task.Data, &data)
-			if err := task.Ack(); err != nil {
-				return nil, err
-			}
 			return &data, nil
 		case <-time.After(1 * time.Second):
 			if clock == 5 {

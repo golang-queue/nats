@@ -13,11 +13,12 @@ import (
 type Option func(*options)
 
 type options struct {
-	runFunc func(context.Context, core.TaskMessage) error
-	logger  queue.Logger
-	addr    string
-	subj    string
-	queue   string
+	runFunc      func(context.Context, core.TaskMessage) error
+	logger       queue.Logger
+	addr         string
+	subj         string
+	queue        string
+	producerOnly bool
 }
 
 // WithAddr setup the addr of NATS
@@ -40,6 +41,15 @@ func WithSubj(subj string) Option {
 func WithQueue(queue string) Option {
 	return func(w *options) {
 		w.queue = queue
+	}
+}
+
+// WithProducerOnly doesn't subscribe to the subject, so the worker only sends
+// jobs. Without it, NATS also delivers jobs to this worker, even if the queue is
+// never started.
+func WithProducerOnly() Option {
+	return func(w *options) {
+		w.producerOnly = true
 	}
 }
 
